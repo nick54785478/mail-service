@@ -48,7 +48,9 @@ import lombok.ToString;
 @ToString
 @NoArgsConstructor
 @AllArgsConstructor
-@Table(name = "OUTBOX_MESSAGE", indexes = {@Index(name = "idx_status_occurred_at", columnList = "SEND_QUEUE_STATUS, OCCURRED_AT")})
+@Table(name = "OUTBOX_MESSAGE", indexes = {
+		@Index(name = "idx_status_priority_occurred_at", columnList = "SEND_QUEUE_STATUS, PRIORITY, OCCURRED_AT")
+})
 @EntityListeners(AuditingEntityListener.class)
 public class OutboxMessage {
 
@@ -104,6 +106,12 @@ public class OutboxMessage {
 	private String topic;
 
 	/**
+	 * 排隊優先級排序值（1=HIGH, 2=NORMAL, 3=BULK，預設 2）
+	 */
+	@Column(name = "PRIORITY", nullable = false)
+	private Integer priority;
+
+	/**
 	 * 重試次數（僅統計用途，不影響狀態流轉）
 	 */
 	@Column(name = "RETRY_COUNT")
@@ -140,6 +148,9 @@ public class OutboxMessage {
 		if (Objects.isNull(this.status)) {
 			this.status = OutboxStatus.INITIAL;
 		}
+		if (Objects.isNull(this.priority)) {
+			this.priority = 2;
+		}
 	}
 
 	/**
@@ -158,6 +169,7 @@ public class OutboxMessage {
 		this.className = command.getClassName();
 		this.body = command.getBody();
 		this.userId = command.getUserId();
+		this.priority = command.getPriority() != null ? command.getPriority() : 2;
 		this.retryCount = 0;
 	}
 

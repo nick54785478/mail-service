@@ -92,6 +92,12 @@ public class OutboxMessageHistory {
 	private String topic;
 
 	/**
+	 * 事件原本的排隊優先級排序值（1=HIGH, 2=NORMAL, 3=BULK）。
+	 */
+	@Column(name = "PRIORITY")
+	private Integer priority;
+
+	/**
 	 * 該事件在主表所累積的最終重試次數。
 	 */
 	@Column(name = "RETRY_COUNT")
@@ -139,6 +145,7 @@ public class OutboxMessageHistory {
 				.targetId(source.getTargetId())
 				.body(source.getBody())
 				.topic(source.getTopic())
+				.priority(source.getPriority())
 				.retryCount(source.getRetryCount())
 				.failReason(source.getFailReason())
 				.status(overrideStatus != null ? overrideStatus : source.getStatus())

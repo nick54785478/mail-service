@@ -22,6 +22,10 @@ public interface EventIdempotentLogRepository extends JpaRepository<EventIdempot
 	int insert(String eventType, String uniqueKey);
 
 	@Modifying
+	@Query(value = "INSERT IGNORE INTO event_idempotent_log (event_type, unique_id, target_id, created_date) VALUES (:eventType, :uniqueKey, :targetId, NOW())", nativeQuery = true)
+	int insertIgnore(String eventType, String uniqueKey, String targetId);
+
+	@Modifying
 	@Query(value = "INSERT INTO event_idempotent_log (event_type, unique_id, target_id, created_date) VALUES (:eventType, :uniqueKey, :targetId, NOW())", nativeQuery = true)
 	int insert(String eventType, String uniqueKey, String targetId);
 

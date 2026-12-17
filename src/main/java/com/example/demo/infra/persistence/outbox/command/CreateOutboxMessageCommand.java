@@ -22,4 +22,6 @@ public class CreateOutboxMessageCommand {
 	private String body;
 	
 	private String userId;
+
+	private Integer priority;
 }

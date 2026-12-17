@@ -1,18 +1,16 @@
 package com.example.demo.infra.event.codec;
 
-import java.util.Map;
-
-import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.stereotype.Component;
-
 import com.example.demo.application.shared.event.BaseEvent;
 import com.example.demo.infra.event.mixin.BaseEventMixIn;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
-
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.stereotype.Component;
+
+import java.util.Map;
 
 /**
  * 事件 JSON 編解碼器 (Event JSON Codec)。

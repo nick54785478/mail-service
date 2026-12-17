@@ -1,5 +1,6 @@
 package com.example.demo.config.properties;
 
+import java.util.HashMap;
 import java.util.Map;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -47,7 +48,7 @@ public class TopicProperties {
 	 * </ul>
 	 * </p>
 	 */
-	private Map<String, String> topics;
+	private Map<String, String> topics = new HashMap<>();
 
 	/**
 	 * 取得所有已配置的訊息傳輸主題映射表 (會抓 topics)。
@@ -72,6 +73,6 @@ public class TopicProperties {
 	 * @param topics 事件標籤與對應主題名稱的 {@link Map}
 	 */
 	public void setTopics(Map<String, String> topics) {
-		this.topics = topics;
+		this.topics = topics != null ? topics : new HashMap<>();
 	}
 }

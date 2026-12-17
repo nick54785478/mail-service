@@ -29,7 +29,13 @@ public class MailDltEventHandler {
 	@Value("${messaging.dlt.alert-email:admin@example.com}")
 	private String alertEmail;
 
-	@KafkaListener(topics = "${messaging.topics.send-mail.dlt}", groupId = "${messaging.consumer-group.send-mail.dlt}")
+	@KafkaListener(
+			topics = {
+					"${messaging.topics.send-mail-high-dlt}",
+					"${messaging.topics.send-mail-normal-dlt}",
+					"${messaging.topics.send-mail-bulk-dlt}"
+			},
+			groupId = "${messaging.consumer-group.send-mail-dlt}")
 	public void handleDlt(ConsumerRecord<?, ?> record,
 			@Header(KafkaHeaders.RECEIVED_TOPIC) String topic,
 			@Header(value = KafkaHeaders.DLT_EXCEPTION_MESSAGE, defaultValue = "Unknown Error") String exceptionMessage,

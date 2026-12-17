@@ -26,6 +26,6 @@ public interface OutboxMessageRepository extends JpaRepository<OutboxMessage, Lo
 
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@QueryHints({@QueryHint(name = "jakarta.persistence.lock.timeout", value = "-2")})
-	List<OutboxMessage> findTop500ByStatusAndOccurredAtBeforeOrderByOccurredAtAsc(OutboxStatus status, Date time);
+	List<OutboxMessage> findTop500ByStatusAndOccurredAtBeforeOrderByPriorityAscOccurredAtAsc(OutboxStatus status, Date time);
 
 }

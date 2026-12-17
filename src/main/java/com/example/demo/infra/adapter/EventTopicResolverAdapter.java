@@ -2,41 +2,66 @@ package com.example.demo.infra.adapter;
 
 import java.util.Map;
 
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
 import com.example.demo.application.port.EventTopicResolverPort;
 import com.example.demo.application.shared.event.BaseEvent;
-
-import lombok.RequiredArgsConstructor;
+import com.example.demo.application.shared.event.MailSendRequestedEvent;
+import com.example.demo.application.shared.vo.MailPriority;
 
 /**
- * 事件 Topic 解析器實作（Adapter）。
+ * {@link EventTopicResolverPort} 的基礎設施適配器實作。
  *
- * <pre>
- * 本實作基於系統啟動時建立的 {@code Map<Class<? extends BaseEvent>, String>} 映射表，
- * 依據事件類型查找對應的 Topic。
- * 
- * 此類屬於 Infrastructure Layer， 將具體的 Topic 映射邏輯封裝起來， 對外僅暴露
- * {@link EventTopicResolverPort} 介面。
- * </pre>
+ * <p>
+ * 透過 {@code EventMessageConfiguration} 於啟動期建立的不可變映射表解析目標 Topic：
+ * <ul>
+ * <li>若事件為 {@link MailSendRequestedEvent}，優先依裁決後的 {@link MailPriority}（HIGH / NORMAL / BULK）
+ * 動態路由至對應的優先級 Topic。</li>
+ * <li>其他事件則依類別查找預設的 {@code eventTopicMapping}。</li>
+ * </ul>
+ * </p>
  */
 @Component
-@RequiredArgsConstructor
 class EventTopicResolverAdapter implements EventTopicResolverPort {
 
 	/**
-	 * 事件類型 → Topic 映射表
+	 * 事件類型 → 預設 Topic 不可變映射表
 	 */
 	private final Map<Class<? extends BaseEvent>, String> topicMapping;
 
 	/**
-	 * 根據事件實例的實際類型查找對應的 Topic。
+	 * 郵件優先級 → Topic 不可變映射表（HIGH / NORMAL / BULK）
+	 */
+	private final Map<MailPriority, String> mailPriorityTopicMapping;
+
+	/**
+	 * 建構子：顯式注入 {@code eventTopicMapping} 與 {@code mailPriorityTopicMapping}。
+	 *
+	 * @param topicMapping             事件類別預設 Topic 映射表
+	 * @param mailPriorityTopicMapping 郵件優先級 Topic 映射表
+	 */
+	public EventTopicResolverAdapter(
+			@Qualifier("eventTopicMapping") Map<Class<? extends BaseEvent>, String> topicMapping,
+			@Qualifier("mailPriorityTopicMapping") Map<MailPriority, String> mailPriorityTopicMapping) {
+		this.topicMapping = topicMapping;
+		this.mailPriorityTopicMapping = mailPriorityTopicMapping;
+	}
+
+	/**
+	 * 根據事件實例及其優先級解析目標 Topic。
 	 *
 	 * @param event 事件實例
-	 * @return 對應的 Topic 名稱，若未配置則回傳 {@code null}
+	 * @return 對應的 Topic 名稱；若未配置則回傳 {@code null}
 	 */
 	@Override
 	public String resolveTopic(BaseEvent event) {
+		if (event instanceof MailSendRequestedEvent mailEvent && mailPriorityTopicMapping != null) {
+			String priorityTopic = mailPriorityTopicMapping.get(mailEvent.priority());
+			if (priorityTopic != null && !priorityTopic.isBlank()) {
+				return priorityTopic;
+			}
+		}
 		return topicMapping.get(event.getClass());
 	}
 }

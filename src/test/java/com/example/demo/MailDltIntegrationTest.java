@@ -17,8 +17,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import com.example.demo.application.port.MailSenderPort;
 import com.example.demo.application.service.MailApplicationService;
 import com.example.demo.application.shared.command.PublishAndSendMailCommand;
-
-import jakarta.mail.MessagingException;
+import com.example.demo.application.shared.exception.MailSendException;
 
 @SpringBootTest
 class MailDltIntegrationTest {
@@ -33,7 +32,7 @@ class MailDltIntegrationTest {
 	@Test
 	void testDltAlertIsTriggeredWhenMailFails() throws Exception {
 		// 1. 設定 Mock：當寄送正常信件時，強制拋出異常
-		doThrow(new MessagingException("模擬的 SMTP 連線失敗"))
+		doThrow(new MailSendException("模擬的 SMTP 連線失敗", new RuntimeException("SMTP unreachable")))
 			.when(mailSenderPort)
 			.send(anyString(), eq("必定失敗的測試信"), anyString(), isNull(), isNull());
 

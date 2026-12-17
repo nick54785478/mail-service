@@ -5,7 +5,7 @@ services:
     container_name: mail-service-mysql
     environment:
       MYSQL_ROOT_PASSWORD: root
-      MYSQL_DATABASE: sendmail
+      MYSQL_DATABASE: mail-service
     ports:
       - "3306:3306"
     volumes:
@@ -60,6 +60,22 @@ services:
     depends_on:
       - kafka
 
+  # Redis - 分散式限流、快取與分散式鎖 (對應 spring.data.redis)
+  redis:
+    image: redis:7-alpine
+    container_name: mail-service-redis
+    ports:
+      - "6379:6379"
+    command: redis-server --appendonly yes
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
 volumes:
   mysql-data:
   kafka-data:
+  redis-data:

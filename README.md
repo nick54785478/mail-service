@@ -33,7 +33,6 @@
 	├── MailApplicationService
 	├── OutboxRelayApplicationService
 	│
-	├── DistributeLockManagerPort
 	├── EventTopicResolverPort
 	├── EventPublisherPort
 	├── OutboxManagerPort
@@ -41,17 +40,45 @@
 	├── EventIdempotentHelperPort
 	├── MailSenderPort
 	├── MailTemplateGeneratorPort
+	├── MailRateLimiterPort
 	│
 	Infrastructure Layer
 	│
-	├── DistributeLockManagerAdapter
 	├── EventTopicResolverAdapter
 	├── EventPublisherAdapter
 	├── OutboxManagerAdapter
 	├── OutboxRelayAdapter
-	├── EventIdemponentHelperAdapter
+	├── EventIdempotentHelperAdapter
 	├── MailSenderAdapter
-	└── MailTemplateGeneratorAdapter
+	├── MailTemplateGeneratorAdapter
+	└── RedisMailRateLimiterAdapter
+
+### Module Positioning & Microservice Evolution (模組定位與微服務演進)
+
+本專案目前的定位為 **Mail Module（功能型寄信模組）**，專注於解決「可靠投遞、非同步解耦、冪等消費與失敗補償」等技術核心，因此目前分層僅包含 `Interface`、`Application` 與 `Infrastructure`。
+
+**未來若需升級為獨立的 `MailService` 微服務，只需補入 `Domain Layer` 即可無痛演進：**
+
+```text
+目前 (Mail Module)                 升級後 (MailService Microservice)
+─────────────────────────          ──────────────────────────────────
+Interface Layer                    Interface Layer
+    ↓                                  ↓
+Application Layer                  Application Layer (用例編排)
+    ↓                                  ↓
+(透過 Ports 呼叫)                  Domain Layer  ← ★ 僅需新增此層
+    ↓                              (Aggregate / VO / 寄信規則 / 黑名單 / 配額 / 模板治理)
+Infrastructure Layer                   ↓
+                                   Infrastructure Layer (既有的 Outbox / Kafka / SMTP Adapter 直接沿用)
+```
+
+- **無需重寫基礎設施**：既有的 Outbox Pattern、Kafka 重試 / DLT、消費端冪等、Quartz 排程與 Ports & Adapters 設計皆可直接沿用。
+- **核心業務自然收斂**：未來擴充業務邏輯（如：多租戶寄信策略、收件人黑名單、寄信頻率限制、信件生命週期追蹤、模板審核與版本管理）時，直接封裝於 `Domain Layer`，由現有的 `ApplicationService` 協調即可。
+
+> 更多詳細系統設計、架構決策與演進規劃請參閱 **[技術文件總覽 (`doc/README.md`)](./doc/README.md)**：
+> - **系統架構 (`doc/architecture/`)**：[系統設計](./doc/architecture/mail-service-design.md) · [Entity & Schema](./doc/architecture/entity-design.md) · [Event ↔ Topic 註冊](./doc/architecture/event-topic-registration-design.md) · [信紙外框與模板渲染](./doc/architecture/mail-template-and-layout-design.md) · [Redis 分散式限流](./doc/architecture/redis-rate-limiter-design.md)
+> - **架構決策 (`doc/adr/`)**：[ADR-001 廢棄 DB 分散式鎖](./doc/adr/adr-001-remove-db-distributed-lock.md) · [ADR-002 採用 Redis Lua 限流](./doc/adr/adr-002-redis-lua-over-redisson-rate-limiter.md) · [ADR-003 強制直連 API Key 驗證](./doc/adr/adr-003-mandatory-api-key-with-sha256-direct-auth.md)
+> - **演進規劃 (`doc/planning/`)**：[Backlog](./doc/planning/BACKLOG.md) · [全集團限流防雪崩藍圖](./doc/planning/rate-limiting-and-resilience-design.md) · [優先級分流與上游系統治理](./doc/planning/priority-routing-and-client-governance-design.md) · [模組化事件註冊參考](./doc/planning/modular-event-registration-design.md)
 	
 
 ### Core Components
@@ -364,7 +391,6 @@ flowchart TD
 
 >* 定時掃描未成功發送的事件
 >* 執行補償式重發布
->* 清理過期分布式鎖
 
 
 
