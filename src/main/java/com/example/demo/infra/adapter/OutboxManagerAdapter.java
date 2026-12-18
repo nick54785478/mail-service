@@ -1,5 +1,6 @@
 package com.example.demo.infra.adapter;
 
+import java.util.List;
 import java.util.Optional;
 
 import org.springframework.stereotype.Component;
@@ -68,6 +69,35 @@ class OutboxManagerAdapter implements OutboxManagerPort {
 				.build();
 		outboxMessage.create(command);
 		outboxMessageRepository.saveAndFlush(outboxMessage);
+	}
+
+	/**
+	 * 批次建立並持久化多筆 {@link OutboxMessage}（減少資料庫往返次數）。
+	 *
+	 * @param topic  目標訊息主題（Kafka Topic）
+	 * @param events 欲寫入 Outbox 的事件清單
+	 */
+	@Transactional(propagation = Propagation.REQUIRED)
+	@Override
+	public void generateOutboxMessages(String topic, List<? extends BaseEvent> events) {
+		if (events == null || events.isEmpty()) {
+			return;
+		}
+		List<OutboxMessage> entities = events.stream().map(event -> {
+			OutboxMessage outboxMessage = new OutboxMessage();
+			CreateOutboxMessageCommand command = CreateOutboxMessageCommand.builder()
+					.outboxMessageUuid(event.outboxMessageUuid())
+					.topic(topic)
+					.targetId(event.targetId())
+					.className(event.getClass().getName())
+					.body(eventDataTransformer.serialize(event))
+					.userId("System")
+					.priority(event.priorityRank())
+					.build();
+			outboxMessage.create(command);
+			return outboxMessage;
+		}).toList();
+		outboxMessageRepository.saveAllAndFlush(entities);
 	}
 
 	/**

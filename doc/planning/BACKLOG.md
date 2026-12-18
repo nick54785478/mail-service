@@ -33,10 +33,18 @@
   - [x] **第二道防線**：優先級 Topic 分流（`high` / `normal` / `bulk`）與上游系統治理表（`MAIL_CLIENT_CONFIG` + Redis 快取 + Kill Switch + 直連 API Key + Outbox 優先級排序）。
     - 詳細規格：[`priority-routing-and-client-governance-design.md`](./priority-routing-and-client-governance-design.md)
   - [ ] **第三道防線**：SMTP 出口限流、熔斷器與 Kafka Consumer `pause/resume` 背壓。
-  - [ ] **第四道防線**：DLT 告警節流聚合與獨立告警通道（Webhook / Prometheus）。
-- **設計參考**：[`rate-limiting-and-resilience-design.md`](./rate-limiting-and-resilience-design.md) · [`redis-rate-limiter-design.md`](../architecture/redis-rate-limiter-design.md)
+  - [ ] **第四道防線**：DLT 告警節流聚合與獨立告警通道（Webhook）。
+  - [x] **P1 限流補強**：細分 `429-CLIENT-QUOTA` / `429-RECIPIENT-FLOOD` 錯誤碼與 `X-RateLimit-*` 標準 Header。
+  - [x] **P3 非同步削峰**：批次寄信 API（`/api/v1/mail/batch`）與 Kafka 直連接入（`topic.mail.inbound.bulk`）。
+- **設計參考**：[`rate-limiting-and-resilience-design.md`](./rate-limiting-and-resilience-design.md) · [`redis-rate-limiter-design.md`](../architecture/redis-rate-limiter-design.md) · [`rate-limit-handling-proposal.md`](./rate-limit-handling-proposal.md) · [`rate-limit-p1-design.md`](./rate-limit-p1-design.md) · [`rate-limit-p3-design.md`](./rate-limit-p3-design.md)
 
-### 5. Spring Boot 4 大版本升級評估
+### 5. 可觀測性與 Prometheus / Micrometer 指標告警（P2）
+- **狀態**：`Backlog`（待環境建置 Prometheus 後實作）
+- **優先級**：低（依監控基礎設施就緒時程）
+- **說明**：目前環境尚未建置 Prometheus，先保留設計規格；待監控系統上線後引入 `spring-boot-starter-actuator` + `micrometer-registry-prometheus`，補上 `mail_rate_limit_rejected_total`、`mail_priority_downgraded_total` 與 `mail_dlt_messages_total` 指標與告警規則。
+- **設計參考**：[`rate-limit-p2-design.md`](./rate-limit-p2-design.md)
+
+### 6. Spring Boot 4 大版本升級評估
 - **狀態**：`Backlog`
 - **優先級**：低
 - **說明**：目前穩定運行於 **Spring Boot 3.5.3 + SpringDoc 2.8.9**。未來進入下一個大版本週期時，再評估升級至 Spring Boot 4（包含 Jackson 2 → Jackson 3 `tools.jackson.*`、SpringDoc 3.x 與 Spring Kafka 4 遷移）。

@@ -10,8 +10,12 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.example.demo.application.service.MailApplicationService;
 import com.example.demo.application.shared.command.PublishAndSendMailCommand;
+import com.example.demo.application.shared.command.PublishBatchMailCommand;
+import com.example.demo.application.shared.dto.MailBatchAcceptedResult;
 import com.example.demo.iface.assembler.MailResourceAssembler;
 import com.example.demo.iface.resource.in.PublishAndSendMailResource;
+import com.example.demo.iface.resource.in.PublishBatchMailResource;
+import com.example.demo.iface.resource.out.MailBatchAcceptedResource;
 import com.example.demo.iface.resource.out.MailSentResource;
 
 import io.swagger.v3.oas.annotations.Operation;
@@ -56,6 +60,31 @@ public class SendMailController {
 			PublishAndSendMailCommand command = assembler.toCommand(resource, appId, apiKey);
 			applicationService.publishSentMailEvent(command);
 			return new ResponseEntity<>(new MailSentResource("200", "寄信成功!"), HttpStatus.OK);
+		}).subscribeOn(Schedulers.boundedElastic());
+	}
+
+	@Operation(summary = "批次發送非同步郵件 (P3-A)", description = "單次最多收受 100 筆寄信項目，單次驗證與限流後批次寫入 Outbox。批次最高優先級上限為 NORMAL（不搶佔 HIGH 通道）。")
+	@ApiResponse(responseCode = "200", description = "批次請求已成功收受",
+		content = @Content(schema = @Schema(implementation = MailBatchAcceptedResource.class)))
+	@ApiResponse(responseCode = "400", description = "請求參數驗證失敗（如清單為空或超過 100 筆）",
+		content = @Content(schema = @Schema(implementation = MailSentResource.class)))
+	@ApiResponse(responseCode = "401", description = "直連 API Key 缺失或驗證失敗",
+		content = @Content(schema = @Schema(implementation = MailSentResource.class)))
+	@ApiResponse(responseCode = "403", description = "上游系統未註冊或已停權",
+		content = @Content(schema = @Schema(implementation = MailSentResource.class)))
+	@ApiResponse(responseCode = "429", description = "來源系統配額超限",
+		content = @Content(schema = @Schema(implementation = MailSentResource.class)))
+	@PostMapping("/batch")
+	public Mono<ResponseEntity<MailBatchAcceptedResource>> sendBatchMail(
+			@Parameter(description = "來源系統識別碼", example = "marketing-service")
+			@RequestHeader(value = "X-App-Id", required = false, defaultValue = "default") String appId,
+			@Parameter(description = "直連模式 API Key")
+			@RequestHeader(value = "X-Api-Key", required = false) String apiKey,
+			@Valid @RequestBody PublishBatchMailResource resource) {
+		return Mono.fromCallable(() -> {
+			PublishBatchMailCommand command = assembler.toBatchCommand(resource, appId, apiKey);
+			MailBatchAcceptedResult result = applicationService.publishBatchMailEvents(command);
+			return ResponseEntity.ok(assembler.toBatchAcceptedResource(result));
 		}).subscribeOn(Schedulers.boundedElastic());
 	}
 }

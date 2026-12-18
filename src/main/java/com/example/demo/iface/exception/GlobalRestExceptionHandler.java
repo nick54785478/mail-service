@@ -37,10 +37,13 @@ public class GlobalRestExceptionHandler {
 
 	@ExceptionHandler(MailRateLimitExceededException.class)
 	public ResponseEntity<MailSentResource> handleRateLimitExceededException(MailRateLimitExceededException ex) {
-		log.warn("API 觸發限流: {}, retryAfter={}s", ex.getMessage(), ex.getRetryAfterSeconds());
+		log.warn("API 觸發限流: code={}, message={}, limit={}, remaining={}, retryAfter={}s",
+				ex.getErrorCode(), ex.getMessage(), ex.getLimit(), ex.getRemaining(), ex.getRetryAfterSeconds());
 		return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
 				.header(HttpHeaders.RETRY_AFTER, String.valueOf(ex.getRetryAfterSeconds()))
-				.body(new MailSentResource("429", ex.getMessage()));
+				.header("X-RateLimit-Limit", String.valueOf(ex.getLimit()))
+				.header("X-RateLimit-Remaining", String.valueOf(ex.getRemaining()))
+				.body(new MailSentResource(ex.getErrorCode(), ex.getMessage()));
 	}
 
 	@ExceptionHandler(MailClientNotFoundException.class)

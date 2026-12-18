@@ -2,7 +2,10 @@ package com.example.demo.application.service;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -18,7 +21,9 @@ import com.example.demo.application.port.MailTemplateGeneratorPort;
 import com.example.demo.application.port.OutboxManagerPort;
 import com.example.demo.application.port.SecretEncoderPort;
 import com.example.demo.application.shared.command.PublishAndSendMailCommand;
+import com.example.demo.application.shared.command.PublishBatchMailCommand;
 import com.example.demo.application.shared.command.SendMailCommand;
+import com.example.demo.application.shared.dto.MailBatchAcceptedResult;
 import com.example.demo.application.shared.dto.MailClientAuthPolicy;
 import com.example.demo.application.shared.event.MailSendRequestedEvent;
 import com.example.demo.application.shared.exception.MailClientDisabledException;
@@ -103,6 +108,67 @@ public class MailApplicationService {
 		if (topic != null) {
 			outboxMessageManager.generateOutboxMessage(topic, mailSendRequestedEvent);
 		}
+	}
+
+	/**
+	 * 批次發布非同步寄信事件（P3-A：單次驗證、單次系統限流與批次寫入 Outbox）。
+	 *
+	 * <p>
+	 * 為避免批次發信搶佔高優先級驗證碼通道，批次寄信最高僅允許 {@link MailPriority#NORMAL}（若系統上限為 {@code BULK} 則降為 {@code BULK}）。
+	 * </p>
+	 *
+	 * @param command {@link PublishBatchMailCommand}
+	 * @return 批次收受結果（含總寫入筆數與生效最高優先級）
+	 */
+	public MailBatchAcceptedResult publishBatchMailEvents(PublishBatchMailCommand command) {
+		// 1. 單次解析上游系統治理策略（Kill Switch / 嚴格模式 / 直連 API Key）
+		Optional<MailClientAuthPolicy> policyOpt = mailClientPolicyResolver.resolvePolicy(command.clientId());
+
+		if (policyOpt.isEmpty() && mailClientPolicyResolver.isStrictMode()) {
+			throw new MailClientDisabledException("未註冊的上游系統，請先完成接入申請: appId=" + command.clientId());
+		}
+
+		MailPriority maxAllowedPriority = MailPriority.NORMAL;
+		Integer customMaxRequests = null;
+		Long customWindowSeconds = null;
+
+		if (policyOpt.isPresent()) {
+			MailClientAuthPolicy policy = policyOpt.get();
+			if (!policy.enabled()) {
+				throw new MailClientDisabledException("上游系統已停權，拒絕發信請求: appId=" + policy.appId());
+			}
+			verifyApiKey(command.clientId(), command.apiKey(), policy.apiKeyHash());
+			maxAllowedPriority = policy.maxPriority() != null ? policy.maxPriority() : MailPriority.NORMAL;
+			customMaxRequests = policy.rateLimitMaxRequests();
+			customWindowSeconds = policy.rateLimitWindowSeconds();
+		}
+
+		// 2. 批次請求僅消耗 1 次來源系統配額（免逐筆打 Redis 降低網路開銷）
+		mailRateLimiter.checkAndAcquire(command.clientId(), null, customMaxRequests, customWindowSeconds);
+
+		// 3. 批次寄信天花板鎖定為 NORMAL（禁止搶佔 HIGH 通道），再受該系統核准上限約束
+		MailPriority batchCeiling = MailPriority.NORMAL.capWith(maxAllowedPriority);
+
+		Map<String, List<MailSendRequestedEvent>> eventsByTopic = new LinkedHashMap<>();
+		int acceptedCount = 0;
+
+		for (PublishBatchMailCommand.BatchMailItem item : command.items()) {
+			MailPriority effectivePriority = item.priority().capWith(batchCeiling);
+			MailSendRequestedEvent event = new MailSendRequestedEvent(
+					item.email(), item.subject(), item.content(), item.targetId(), effectivePriority);
+			String topic = topicResolver.resolveTopic(event);
+			if (topic != null) {
+				eventsByTopic.computeIfAbsent(topic, k -> new ArrayList<>()).add(event);
+				acceptedCount++;
+			}
+		}
+
+		// 4. 依目標 Topic 分組批次寫入 Outbox 主表
+		eventsByTopic.forEach(outboxMessageManager::generateOutboxMessages);
+		log.info("[BatchMail] 批次寄信已收受 appId={}, count={}, batchCeiling={}",
+				command.clientId(), acceptedCount, batchCeiling);
+
+		return new MailBatchAcceptedResult(acceptedCount, batchCeiling);
 	}
 
 	/**

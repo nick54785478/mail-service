@@ -33,7 +33,8 @@ public class MailDltEventHandler {
 			topics = {
 					"${messaging.topics.send-mail-high-dlt}",
 					"${messaging.topics.send-mail-normal-dlt}",
-					"${messaging.topics.send-mail-bulk-dlt}"
+					"${messaging.topics.send-mail-bulk-dlt}",
+					"${messaging.topics.mail-inbound-bulk-dlt}"
 			},
 			groupId = "${messaging.consumer-group.send-mail-dlt}")
 	public void handleDlt(ConsumerRecord<?, ?> record,

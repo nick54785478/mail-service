@@ -10,6 +10,7 @@ import org.springframework.stereotype.Component;
 
 import com.example.demo.application.port.MailRateLimiterPort;
 import com.example.demo.application.shared.exception.MailRateLimitExceededException;
+import com.example.demo.application.shared.vo.RateLimitDimension;
 import com.example.demo.config.properties.MailRateLimitProperties;
 import com.example.demo.config.properties.MailRateLimitProperties.LimitRule;
 
@@ -44,20 +45,22 @@ class RedisMailRateLimiterAdapter implements MailRateLimiterPort {
 	 * <li>{@code KEYS[1]}：限流鍵</li>
 	 * <li>{@code ARGV[1]}：時間視窗內最大請求數</li>
 	 * <li>{@code ARGV[2]}：時間視窗秒數（TTL）</li>
-	 * <li>回傳值：{@code {allowed (1=允許, 0=拒絕), retryAfterSeconds}}</li>
+	 * <li>回傳值：{@code {allowed (1=允許, 0=拒絕), retryAfterSeconds, remaining}}</li>
 	 * </ul>
 	 */
 	private static final String RATE_LIMIT_LUA =
+			"local maxReq = tonumber(ARGV[1]) " +
+			"local window = tonumber(ARGV[2]) " +
 			"local current = redis.call('INCR', KEYS[1]) " +
 			"if current == 1 then " +
-			"    redis.call('EXPIRE', KEYS[1], tonumber(ARGV[2])) " +
+			"    redis.call('EXPIRE', KEYS[1], window) " +
 			"end " +
-			"if current > tonumber(ARGV[1]) then " +
+			"if current > maxReq then " +
 			"    local ttl = redis.call('TTL', KEYS[1]) " +
-			"    if ttl < 0 then ttl = tonumber(ARGV[2]) end " +
-			"    return {0, ttl} " +
+			"    if ttl < 0 then ttl = window end " +
+			"    return {0, ttl, 0} " +
 			"end " +
-			"return {1, 0}";
+			"return {1, 0, maxReq - current}";
 
 	/**
 	 * Redis 字串操作模板
@@ -108,6 +111,7 @@ class RedisMailRateLimiterAdapter implements MailRateLimiterPort {
 		LimitRule effectiveClientRule = resolveClientRule(customClientMaxRequests, customClientWindowSeconds);
 		if (effectiveClientRule != null && effectiveClientRule.getMaxRequests() > 0) {
 			acquireOrThrow(
+					RateLimitDimension.CLIENT_QUOTA,
 					CLIENT_KEY_PREFIX + normalizedClient,
 					effectiveClientRule,
 					"來源系統 [" + normalizedClient + "] 發信請求過於頻繁，請稍後再試"
@@ -119,6 +123,7 @@ class RedisMailRateLimiterAdapter implements MailRateLimiterPort {
 			LimitRule recipientRule = properties.getRecipient();
 			if (recipientRule != null && recipientRule.getMaxRequests() > 0) {
 				acquireOrThrow(
+						RateLimitDimension.RECIPIENT_FLOOD,
 						RECIPIENT_KEY_PREFIX + normalizedEmail,
 						recipientRule,
 						"收件人 [" + normalizedEmail + "] 短時間內發信次數已達上限，請稍後再試"
@@ -144,11 +149,12 @@ class RedisMailRateLimiterAdapter implements MailRateLimiterPort {
 	/**
 	 * 對指定 Redis Key 執行原子 Lua 限流腳本，超限時拋出 {@link MailRateLimitExceededException}。
 	 *
+	 * @param dimension    限流維度（決定語意錯誤碼）
 	 * @param key          Redis 限流鍵
 	 * @param rule         限流規則（最大請求數與視窗秒數）
 	 * @param errorMessage 超限時回傳之錯誤說明
 	 */
-	private void acquireOrThrow(String key, LimitRule rule, String errorMessage) {
+	private void acquireOrThrow(RateLimitDimension dimension, String key, LimitRule rule, String errorMessage) {
 		List<?> result;
 		try {
 			result = stringRedisTemplate.execute(
@@ -163,7 +169,12 @@ class RedisMailRateLimiterAdapter implements MailRateLimiterPort {
 				return;
 			}
 			log.error("[RateLimit] Redis 連線異常，採 Fail-Close 策略拒絕請求。key={}", key, ex);
-			throw new MailRateLimitExceededException("限流服務暫時不可用，請稍後再試", rule.getWindowSeconds());
+			throw new MailRateLimitExceededException(
+					RateLimitDimension.SERVICE_UNAVAILABLE,
+					"限流服務暫時不可用，請稍後再試",
+					rule.getMaxRequests(),
+					0L,
+					rule.getWindowSeconds());
 		}
 
 		if (result == null || result.size() < 2) {
@@ -172,10 +183,12 @@ class RedisMailRateLimiterAdapter implements MailRateLimiterPort {
 
 		long allowed = ((Number) result.get(0)).longValue();
 		long retryAfter = ((Number) result.get(1)).longValue();
+		long remaining = result.size() >= 3 ? ((Number) result.get(2)).longValue() : 0L;
 		if (allowed == 0L) {
-			log.warn("[RateLimit] 觸發限流拒絕：key={}, maxRequests={}, window={}s, retryAfter={}s",
-					key, rule.getMaxRequests(), rule.getWindowSeconds(), retryAfter);
-			throw new MailRateLimitExceededException(errorMessage, Math.max(retryAfter, 1L));
+			log.warn("[RateLimit] 觸發限流拒絕：code={}, key={}, maxRequests={}, window={}s, retryAfter={}s",
+					dimension.getErrorCode(), key, rule.getMaxRequests(), rule.getWindowSeconds(), retryAfter);
+			throw new MailRateLimitExceededException(
+					dimension, errorMessage, rule.getMaxRequests(), remaining, Math.max(retryAfter, 1L));
 		}
 	}
 }

@@ -13,10 +13,22 @@
    docker compose up -d
    ```
 2. 啟動 `mail-service`（預設 `mail.client-policy.strict-mode=false`）。
-3. 系統啟動時 `MailClientDataInitializer`（`mail.admin.init-sample-clients=true`）會自動冪等建立以下三個預設上游系統（若手動透過 `/api/v1/mail-clients` 呼叫需攜帶 Header `X-Admin-Key: mail-admin-dev-key`）：
-   - `auth-service`：`maxPriority = HIGH`、`generateApiKey = true`、`rateLimitMaxRequests = 300`
-   - `order-service`：`maxPriority = NORMAL`、`generateApiKey = false`
-   - `marketing-service`：`maxPriority = BULK`、`generateApiKey = false`、`rateLimitMaxRequests = 2`（方便測試專屬配額）
+3. 系統啟動時 `MailClientDataInitializer`（`mail.admin.init-sample-clients=true`）會自動冪等建立以下三個預設上游系統（依 [ADR-003](../adr/adr-003-mandatory-api-key-with-sha256-direct-auth.md)，三者皆強制配發直連 API Key）：
+   - `auth-service`：`maxPriority = HIGH`、`rateLimitMaxRequests = 300`
+   - `order-service`：`maxPriority = NORMAL`、`rateLimitMaxRequests = 150`
+   - `marketing-service`：`maxPriority = BULK`、`rateLimitMaxRequests = 50`（測試 TC-07 時可改為 `2`）
+
+### 1.1 金鑰分工與如何取得明文 `X-Api-Key`
+
+| Header | 適用 API | 來源與用途 |
+| --- | --- | --- |
+| **`X-Admin-Key`** | `/api/v1/mail-clients/**`（管理維護） | 設定於 `application.properties` 的 `mail.admin.api-key`（開發預設 `mail-admin-dev-key`），**與寄信 API 無關** |
+| **`X-Api-Key`** | `POST /api/v1/mail`（上游寄信） | 各上游系統專屬直連金鑰（`mk_...`），搭配 `X-App-Id` 使用；**DB 僅存 SHA-256 單向雜湊，無法反推明文** |
+
+**取得可用明文 `X-Api-Key` 的 3 種方式：**
+1. **對既有系統重發（最快）**：在 Swagger UI 右上角點 **Authorize** 輸入 `mail-admin-dev-key`，呼叫 `POST /api/v1/mail-clients/{appId}/rotate-api-key`，回應 JSON 的 `apiKey` 即為全新明文（舊 Key 立即失效並自動清除 Redis 快取）。
+2. **註冊新系統時取得**：帶 `X-Admin-Key` 呼叫 `POST /api/v1/mail-clients`，回應 JSON 會一次性回傳 `apiKey`。
+3. **全新資料庫首次啟動時**：若 `MAIL_CLIENT_CONFIG` 尚無預設資料，`MailClientDataInitializer` 會於啟動 Console Log 印出一次 `一次性開發用 X-Api-Key=mk_...`。
 
 ---
 
@@ -151,18 +163,12 @@ docker exec -it mail-service-redis redis-cli TTL "mail:client-policy:guest-app"
 ## 4. PowerShell 端到端快速測試腳本
 
 ```powershell
-# 1. 建立三個測試上游系統
-$auth = Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/v1/mail-clients" `
-  -ContentType "application/json" `
-  -Body '{"appId":"auth-service","appName":"認證中心","ownerEmail":"auth@company.com","maxPriority":"HIGH","rateLimitMaxRequests":300,"rateLimitWindowSeconds":60,"generateApiKey":true}'
+$adminHeaders = @{ "X-Admin-Key" = "mail-admin-dev-key" }
 
-Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/v1/mail-clients" `
-  -ContentType "application/json" `
-  -Body '{"appId":"order-service","appName":"訂單中心","ownerEmail":"order@company.com","maxPriority":"NORMAL","generateApiKey":false}' | Out-Null
-
-Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/v1/mail-clients" `
-  -ContentType "application/json" `
-  -Body '{"appId":"marketing-service","appName":"行銷中心","ownerEmail":"mkt@company.com","maxPriority":"BULK","rateLimitMaxRequests":2,"rateLimitWindowSeconds":60,"generateApiKey":false}' | Out-Null
+# 1. 對既有三個預設系統輪換並取得明文 X-Api-Key（若尚未建立請改用 POST /api/v1/mail-clients）
+$auth = Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/v1/mail-clients/auth-service/rotate-api-key" -Headers $adminHeaders
+$order = Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/v1/mail-clients/order-service/rotate-api-key" -Headers $adminHeaders
+$mkt = Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/v1/mail-clients/marketing-service/rotate-api-key" -Headers $adminHeaders
 
 # 2. TC-01: HIGH 權限 + 正確 X-Api-Key
 Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/v1/mail" `
@@ -173,25 +179,29 @@ Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/v1/mail" `
 # 3. TC-02: 行銷系統請求 HIGH -> 自動降級為 BULK
 Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/v1/mail" `
   -ContentType "application/json" `
-  -Headers @{ "X-App-Id" = "marketing-service" } `
+  -Headers @{ "X-App-Id" = "marketing-service"; "X-Api-Key" = $mkt.apiKey } `
   -Body '{"email":"user1@example.com","subject":"[TC-02] 促銷通知","content":"<p>限時優惠</p>","targetId":"MKT-001","priority":"HIGH"}'
 
 # 4. TC-03: 訂單系統未傳 priority -> 預設 NORMAL
 Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/v1/mail" `
   -ContentType "application/json" `
-  -Headers @{ "X-App-Id" = "order-service" } `
+  -Headers @{ "X-App-Id" = "order-service"; "X-Api-Key" = $order.apiKey } `
   -Body '{"email":"buyer@example.com","subject":"[TC-03] 訂單成立","content":"<p>訂單已成立</p>","targetId":"ORD-001"}'
 
 # 5. TC-05: Kill Switch 停權測試（應回傳 403）
 Invoke-RestMethod -Method Patch -Uri "http://localhost:8080/api/v1/mail-clients/order-service/status" `
-  -ContentType "application/json" -Body '{"enabled":false}' | Out-Null
+  -ContentType "application/json" -Headers $adminHeaders -Body '{"enabled":false}' | Out-Null
 
 try {
   Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/v1/mail" `
     -ContentType "application/json" `
-    -Headers @{ "X-App-Id" = "order-service" } `
+    -Headers @{ "X-App-Id" = "order-service"; "X-Api-Key" = $order.apiKey } `
     -Body '{"email":"buyer@example.com","subject":"[TC-05] 應被拒","content":"<p>blocked</p>"}'
 } catch {
   Write-Host "TC-05 Expected 403 ->" $_.Exception.Response.StatusCode.value__
 }
+
+# 6. 恢復 order-service 啟用狀態
+Invoke-RestMethod -Method Patch -Uri "http://localhost:8080/api/v1/mail-clients/order-service/status" `
+  -ContentType "application/json" -Headers $adminHeaders -Body '{"enabled":true}' | Out-Null
 ```

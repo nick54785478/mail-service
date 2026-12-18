@@ -1,10 +1,15 @@
 package com.example.demo.config.config;
 
+import java.util.HashMap;
+import java.util.Map;
+
+import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.common.TopicPartition;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
 import org.springframework.kafka.core.ConsumerFactory;
+import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.listener.ContainerProperties;
 import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
@@ -85,6 +90,32 @@ public class KafkaConfiguration {
 
 		ConcurrentKafkaListenerContainerFactory<Object, Object> factory = new ConcurrentKafkaListenerContainerFactory<>();
 		factory.setConsumerFactory(consumerFactory);
+		factory.getContainerProperties().setAckMode(ContainerProperties.AckMode.RECORD);
+		factory.setCommonErrorHandler(kafkaErrorHandler);
+		return factory;
+	}
+
+	/**
+	 * 建立 P3-B 批次事件直連專用之 Pull-based 背壓 Listener Container Factory。
+	 *
+	 * <p>
+	 * 將 {@code max.poll.records} 限制為 {@code 20}，讓 {@code topic.mail.inbound.bulk}
+	 * 消費者以平穩速率主動拉取訊息，避免單次拉取過多造成下游 SMTP 過載或 Rebalance。
+	 * </p>
+	 *
+	 * @param consumerFactory   預設 Kafka ConsumerFactory
+	 * @param kafkaErrorHandler 自訂的重試與死信錯誤處理器
+	 * @return 具備小批次背壓設定的 {@link ConcurrentKafkaListenerContainerFactory}
+	 */
+	@Bean("bulkInboundKafkaListenerContainerFactory")
+	public ConcurrentKafkaListenerContainerFactory<Object, Object> bulkInboundKafkaListenerContainerFactory(
+			ConsumerFactory<Object, Object> consumerFactory, DefaultErrorHandler kafkaErrorHandler) {
+
+		Map<String, Object> props = new HashMap<>(consumerFactory.getConfigurationProperties());
+		props.put(ConsumerConfig.MAX_POLL_RECORDS_CONFIG, 20);
+
+		ConcurrentKafkaListenerContainerFactory<Object, Object> factory = new ConcurrentKafkaListenerContainerFactory<>();
+		factory.setConsumerFactory(new DefaultKafkaConsumerFactory<>(props));
 		factory.getContainerProperties().setAckMode(ContainerProperties.AckMode.RECORD);
 		factory.setCommonErrorHandler(kafkaErrorHandler);
 		return factory;

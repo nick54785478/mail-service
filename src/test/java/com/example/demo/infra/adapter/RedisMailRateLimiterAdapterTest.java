@@ -22,6 +22,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
 
 import com.example.demo.application.shared.exception.MailRateLimitExceededException;
+import com.example.demo.application.shared.vo.RateLimitDimension;
 import com.example.demo.config.properties.MailRateLimitProperties;
 
 /**
@@ -54,7 +55,7 @@ class RedisMailRateLimiterAdapterTest {
 	@Test
 	void shouldAllowWhenBothClientAndRecipientWithinLimit() {
 		when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any()))
-				.thenReturn(List.of(1L, 0L));
+				.thenReturn(List.of(1L, 0L, 99L));
 
 		assertDoesNotThrow(() -> adapter.checkAndAcquire("order-service", "User@Example.com"));
 
@@ -66,43 +67,51 @@ class RedisMailRateLimiterAdapterTest {
 
 	/**
 	 * Feature: Redis 分散式入口限流
-	 * Scenario: 來源系統配額超限時立即拒絕
+	 * Scenario: 來源系統配額超限時立即拒絕並回傳 429-CLIENT-QUOTA
 	 *   Given Redis 回傳 "order-service" 已達配額上限且剩餘 TTL 為 42 秒
 	 *   When 呼叫 checkAndAcquire("order-service", "user@example.com")
-	 *   Then 應拋出 MailRateLimitExceededException(retryAfter=42) 且不額外消耗收件人配額
+	 *   Then 應拋出 MailRateLimitExceededException(code="429-CLIENT-QUOTA", limit=100, remaining=0, retryAfter=42)
 	 */
 	@Test
 	void shouldThrowWhenClientQuotaExceeded() {
 		when(redisTemplate.execute(any(RedisScript.class),
 				eq(Collections.singletonList("mail:rate-limit:client:order-service")), eq("100"), eq("60")))
-				.thenReturn(List.of(0L, 42L));
+				.thenReturn(List.of(0L, 42L, 0L));
 
 		MailRateLimitExceededException ex = assertThrows(MailRateLimitExceededException.class,
 				() -> adapter.checkAndAcquire("order-service", "user@example.com"));
 
+		assertEquals(RateLimitDimension.CLIENT_QUOTA, ex.getDimension());
+		assertEquals("429-CLIENT-QUOTA", ex.getErrorCode());
+		assertEquals(100, ex.getLimit());
+		assertEquals(0L, ex.getRemaining());
 		assertEquals(42L, ex.getRetryAfterSeconds());
 		verify(redisTemplate, times(1)).execute(any(RedisScript.class), anyList(), any(), any());
 	}
 
 	/**
 	 * Feature: Redis 分散式入口限流
-	 * Scenario: 單一收件人短時間內防刷超限
+	 * Scenario: 單一收件人短時間內防刷超限並回傳 429-RECIPIENT-FLOOD
 	 *   Given 來源系統配額通過，但收件人 "user@example.com" 已超限且剩餘 TTL 為 18 秒
 	 *   When 呼叫 checkAndAcquire(null, "USER@example.com")
-	 *   Then 應套用預設 clientId "default" 並於收件人檢核拋出 MailRateLimitExceededException(retryAfter=18)
+	 *   Then 應拋出 MailRateLimitExceededException(code="429-RECIPIENT-FLOOD", limit=5, remaining=0, retryAfter=18)
 	 */
 	@Test
 	void shouldThrowWhenRecipientQuotaExceeded() {
 		when(redisTemplate.execute(any(RedisScript.class),
 				eq(Collections.singletonList("mail:rate-limit:client:default")), eq("100"), eq("60")))
-				.thenReturn(List.of(1L, 0L));
+				.thenReturn(List.of(1L, 0L, 99L));
 		when(redisTemplate.execute(any(RedisScript.class),
 				eq(Collections.singletonList("mail:rate-limit:rcpt:user@example.com")), eq("5"), eq("60")))
-				.thenReturn(List.of(0L, 18L));
+				.thenReturn(List.of(0L, 18L, 0L));
 
 		MailRateLimitExceededException ex = assertThrows(MailRateLimitExceededException.class,
 				() -> adapter.checkAndAcquire(null, "USER@example.com"));
 
+		assertEquals(RateLimitDimension.RECIPIENT_FLOOD, ex.getDimension());
+		assertEquals("429-RECIPIENT-FLOOD", ex.getErrorCode());
+		assertEquals(5, ex.getLimit());
+		assertEquals(0L, ex.getRemaining());
 		assertEquals(18L, ex.getRetryAfterSeconds());
 	}
 
@@ -154,6 +163,8 @@ class RedisMailRateLimiterAdapterTest {
 		MailRateLimitExceededException ex = assertThrows(MailRateLimitExceededException.class,
 				() -> adapter.checkAndAcquire("order-service", "user@example.com"));
 
+		assertEquals(RateLimitDimension.SERVICE_UNAVAILABLE, ex.getDimension());
+		assertEquals("429-RATE-LIMITER-UNAVAILABLE", ex.getErrorCode());
 		assertEquals(60L, ex.getRetryAfterSeconds());
 	}
 }

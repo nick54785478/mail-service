@@ -1,5 +1,7 @@
 package com.example.demo.application.port;
 
+import java.util.List;
+
 import com.example.demo.application.shared.event.BaseEvent;
 
 /**
@@ -30,6 +32,18 @@ public interface OutboxManagerPort {
 	 * @param event 要記錄的事件，必須為 {@link BaseEvent} 的子類
 	 */
 	void generateOutboxMessage(String topic, BaseEvent event);
+
+	/**
+	 * 批次建立並持久化多筆 OutboxMessage（單次交易 {@code saveAllAndFlush}，適用批次寄信削峰）。
+	 *
+	 * @param topic  目標訊息主題（Kafka Topic）
+	 * @param events 欲寫入 Outbox 的事件清單
+	 */
+	default void generateOutboxMessages(String topic, List<? extends BaseEvent> events) {
+		if (events != null) {
+			events.forEach(event -> generateOutboxMessage(topic, event));
+		}
+	}
 
 	/**
 	 * 更新事件日誌狀態，標記事件已成功發佈。
