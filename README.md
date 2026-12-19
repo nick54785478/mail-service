@@ -1,6 +1,8 @@
 # Event-Driven Mail Module (`mail-service`)
 
-> **一句話介紹**：這是全公司共用的**「企業級智慧郵局」**——幫各個系統統一把信**安全、準時、不重複、不塞車**地寄給客戶，並內建防暴衝保護與緊急煞車機制。
+本專案是一個高度解耦、支援異步事件驅動的企業級寄信模組，採用「高可靠投遞 + 分散式限流 + 優先級隔離 + 非同步削峰 + 冪等消費」架構，旨在解决各業務系統在寄送驗證碼、通知信、交易郵件及行銷電子報時常遇到的「發送延遲、郵件遺失、重複發送、系統串流暴衝、收件人被洗爆」等痛點。系統內建 Dual-Circuit Breaker (Fail-Open/Fail-Closed)、Transactional Outbox Pattern、Quartz 排程式補償、Redis 雙維度限流 (Client Quota + Recipient Flood)、高並發下 SKIP LOCKED 鎖定、消費端 `INSERT IGNORE` 冪等、以及可配置的 Priority-based Routing，確保企業郵件服務在面對高併發、突發異常及大流量衝擊時依然保持極高可靠性與一致性。
+
+> 企業級共用郵件服務——提供高可靠、分級不塞車、不重複且具防暴衝保護的統一寄信中心。
 
 ---
 
